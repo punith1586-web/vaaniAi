@@ -1,4 +1,7 @@
 # VaaniAI
+## 🚀 Live Demo
+
+**Try VaaniAI:** [RENDER](postgresql://vaaniai_db_user:h4BPChyBl50KIxzep2HlYcTGy9mFQLM1@dpg-dccnkec9v7es73ddtcf0-a/vaaniai_db)
 
 Speech-to-text web app. The browser sends microphone audio over a WebSocket, a FastAPI
 backend transcribes it with Faster-Whisper, and transcripts are stored in PostgreSQL
