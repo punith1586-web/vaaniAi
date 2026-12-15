@@ -41,3 +41,139 @@ def test_websocket_flow():
         while "flushed" not in types:
             types.append(ws.receive_json()["type"])
         assert "partial" in types and "final" in types
+def test_empty_transcript_validation():
+    with TestClient(app) as c:
+        invalid_inputs = [
+            {"title": "   ", "text": "Hello"},
+            {"title": "Test", "text": ""},
+            {"title": "Test", "text": "   "},
+            {"title": "Test"},
+            {"title": "a" * 201, "text": "Hello"},
+            {"title": "Test", "text": "a" * 100001},
+        ]
+
+        for body in invalid_inputs:
+            response = c.post("/api/transcripts", json=body)
+            assert response.status_code == 422
+
+
+def test_transcript_normalization():
+    with TestClient(app) as c:
+        response = c.post(
+            "/api/transcripts",
+            json={
+                "title": "  Sample Title  ",
+                "text": "  Hello World  ",
+                "language": " EN "
+            }
+        )
+
+        assert response.status_code == 201
+
+        data = response.json()
+        tid = data["id"]
+
+        try:
+            assert data["title"] == "Sample Title"
+            assert data["text"] == "Hello World"
+            assert data["language"] == "en"
+        finally:
+            c.delete(f"/api/transcripts/{tid}")
+
+
+def test_nonexistent_transcript():
+    with TestClient(app) as c:
+        tid = 999999
+
+        assert c.get(
+            f"/api/transcripts/{tid}"
+        ).status_code == 404
+
+        assert c.put(
+            f"/api/transcripts/{tid}",
+            json={"title": "Test", "text": "Hello"}
+        ).status_code == 404
+
+        assert c.delete(
+            f"/api/transcripts/{tid}"
+        ).status_code == 404
+
+        assert c.get(
+            f"/api/transcripts/{tid}/export"
+        ).status_code == 404
+
+
+def test_invalid_transcript_update():
+    with TestClient(app) as c:
+        response = c.post(
+            "/api/transcripts",
+            json={"title": "Original", "text": "Original text"}
+        )
+
+        assert response.status_code == 201
+        tid = response.json()["id"]
+
+        try:
+            response = c.put(
+                f"/api/transcripts/{tid}",
+                json={"title": "Updated", "text": "   "}
+            )
+
+            assert response.status_code == 422
+
+            saved = c.get(f"/api/transcripts/{tid}").json()
+
+            assert saved["title"] == "Original"
+            assert saved["text"] == "Original text"
+        finally:
+            c.delete(f"/api/transcripts/{tid}")
+
+
+def test_websocket_invalid_json():
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/transcribe") as ws:
+            ws.send_text("{invalid json")
+
+            response = ws.receive_json()
+            assert response["type"] == "error"
+
+            ws.send_json(["invalid", "object"])
+            assert ws.receive_json()["type"] == "error"
+
+            ws.send_json({"type": "flush"})
+            assert ws.receive_json()["type"] == "flushed"
+
+
+def test_websocket_invalid_message_type():
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/transcribe") as ws:
+            ws.send_json({"type": "unknown"})
+
+            response = ws.receive_json()
+            assert response["type"] == "error"
+            assert response["message"] == "Unsupported message type."
+
+
+def test_websocket_invalid_language():
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/transcribe") as ws:
+            ws.send_json({
+                "type": "config",
+                "language": 123
+            })
+
+            response = ws.receive_json()
+            assert response["type"] == "error"
+
+
+def test_websocket_invalid_pcm():
+    with TestClient(app) as c:
+        with c.websocket_connect("/ws/transcribe") as ws:
+            ws.send_bytes(b"\x01")
+
+            response = ws.receive_json()
+            assert response["type"] == "error"
+            assert response["message"] == "Invalid PCM audio data."
+
+            ws.send_json({"type": "flush"})
+            assert ws.receive_json()["type"] == "flushed"
