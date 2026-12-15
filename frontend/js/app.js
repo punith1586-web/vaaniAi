@@ -47,38 +47,120 @@ function onMessage(event) {
   }
 }
 
+function getMicrophoneError(err) {
+  switch (err.name) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+      return "Microphone permission denied. Allow microphone access in your browser settings.";
+
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+      return "No microphone detected. Connect a microphone and try again.";
+
+    case "NotReadableError":
+    case "TrackStartError":
+      return "Microphone is unavailable or being used by another application.";
+
+    case "OverconstrainedError":
+      return "Your microphone does not support the requested audio settings.";
+
+    case "SecurityError":
+      return "Microphone access is blocked by browser security settings.";
+
+    default:
+      return "Could not access the microphone. Please try again.";
+  }
+}
+
 async function start() {
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
-    });
-  } catch (err) {
-    setStatus("Could not access the microphone. Check the browser permission and try again.");
+  if (state !== "idle" || el.start.disabled) return;
+
+  if (!window.isSecureContext) {
+    setStatus("Microphone access requires HTTPS or localhost.");
     return;
   }
 
-  const proto = location.protocol === "https:" ? "wss://" : "ws://";
-  ws = new WebSocket(proto + location.host + "/ws/transcribe");
-  ws.onopen = () => ws.send(JSON.stringify({ type: "config", language: el.lang.value }));
-  ws.onmessage = onMessage;
-  ws.onerror = () => setStatus("Connection error. Is the server running?");
-  ws.onclose = () => { if (state !== "idle") { cleanup(); setStatus("Connection closed."); } };
+  if (!navigator.mediaDevices?.getUserMedia) {
+    setStatus("Your browser does not support microphone access.");
+    return;
+  }
 
-  ctx = new AudioContext();
-  await ctx.audioWorklet.addModule("js/worklet.js");
-  const source = ctx.createMediaStreamSource(stream);
-  const node = new AudioWorkletNode(ctx, "pcm-processor");
-  const mute = ctx.createGain();
-  mute.gain.value = 0;
-  source.connect(node);
-  node.connect(mute).connect(ctx.destination);
-  node.port.onmessage = (e) => {
-    if (state === "recording" && ws && ws.readyState === 1) ws.send(e.data);
-  };
+  if (!window.AudioContext || !window.AudioWorkletNode) {
+    setStatus("Your browser does not support audio recording features.");
+    return;
+  }
 
-  state = "recording";
-  setButtons();
-  setStatus("Listening. The first result can take a few seconds while the model loads.");
+  el.start.disabled = true;
+  setStatus("Requesting microphone access...");
+
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        channelCount: 1,
+        echoCancellation: true,
+        noiseSuppression: true
+      },
+    });
+  } catch (err) {
+    cleanup();
+    setStatus(getMicrophoneError(err));
+    return;
+  }
+
+  try {
+    ctx = new AudioContext();
+    await ctx.audioWorklet.addModule("js/worklet.js");
+    await ctx.resume();
+
+    const source = ctx.createMediaStreamSource(stream);
+    const node = new AudioWorkletNode(ctx, "pcm-processor");
+    const mute = ctx.createGain();
+
+    mute.gain.value = 0;
+    source.connect(node);
+    node.connect(mute).connect(ctx.destination);
+
+    const proto = location.protocol === "https:" ? "wss://" : "ws://";
+    ws = new WebSocket(proto + location.host + "/ws/transcribe");
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        type: "config",
+        language: el.lang.value
+      }));
+
+      state = "recording";
+      setButtons();
+      setStatus("Listening. The first result may take a few seconds.");
+    };
+
+    ws.onmessage = onMessage;
+
+    ws.onerror = () => {
+      cleanup();
+      setStatus("Connection error. Check your internet connection and try again.");
+    };
+
+    ws.onclose = () => {
+      if (ws !== null) {
+        cleanup();
+        setStatus("Connection closed. Please try again.");
+      }
+    };
+
+    node.port.onmessage = (e) => {
+      if (state === "recording" && ws && ws.readyState === 1) {
+        ws.send(e.data);
+      }
+    };
+
+    setStatus("Connecting to transcription server...");
+
+  } catch (err) {
+    console.error("Recording initialization failed:", err);
+    cleanup();
+    setStatus("Could not initialize recording. Please try again.");
+  }
 }
 
 function togglePause() {
