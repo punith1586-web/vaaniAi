@@ -54,3 +54,31 @@ Tables are created on startup.
 Push to GitHub, create a new Blueprint on Render from the repo (`render.yaml`), and set
 `DATABASE_URL` to a Render PostgreSQL URL. The free plan has little RAM, so keep
 `WHISPER_MODEL=base` or `tiny`. The first request after a cold start is slow.
+## System Architecture
+
+```mermaid
+flowchart TD
+    A[User Microphone] --> B[Browser Audio Worklet]
+    B --> C[WebSocket Connection]
+    C --> D[FastAPI Backend]
+    D --> E[Faster-Whisper Model]
+    E --> D
+    D --> F[Live Transcription UI]
+    F --> G[Transcript CRUD API]
+    G --> H[(PostgreSQL Database)]
+```
+
+## Current Limitations
+
+- Transcription is chunk-based rather than word-by-word.
+- Accuracy depends on audio quality and model size.
+- Initial model loading may cause a delay.
+- Free cloud hosting may introduce cold-start delays.
+
+## Future Enhancements
+
+- Speaker identification
+- Additional language support
+- Improved transcription accuracy
+- User authentication
+- Audio file upload and transcription
